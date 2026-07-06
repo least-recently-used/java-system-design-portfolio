@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+
+  # ── P1: Payment API ──────────────────────────────────────────────────
+  payment-api:
+    name: P1 — Payment API
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: paymentdb
+          POSTGRES_USER: payment
+          POSTGRES_PASSWORD: payment123
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Build and test Payment API
+        working-directory: fintech/payment-api
+        run: mvn clean verify -B
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/paymentdb
+          SPRING_DATASOURCE_USERNAME: payment
+          SPRING_DATASOURCE_PASSWORD: payment123
+          SPRING_REDIS_HOST: localhost
+          SPRING_REDIS_PORT: 6379
+
+  # ── P2: Kafka Pipeline ───────────────────────────────────────────────
+  kafka-pipeline:
+    name: P2 — Kafka Pipeline
+    runs-on: ubuntu-latest
+    needs: payment-api
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: paymentdb
+          POSTGRES_USER: payment
+          POSTGRES_PASSWORD: payment123
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Build and test Kafka Pipeline
+        working-directory: fintech/kafka-pipeline
+        run: mvn clean verify -B
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/paymentdb
+          SPRING_DATASOURCE_USERNAME: payment
+          SPRING_DATASOURCE_PASSWORD: payment123
+
+  # ── P3: Fraud Service ────────────────────────────────────────────────
+  fraud-service:
+    name: P3 — Fraud Service
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Build and test Fraud Service
+        working-directory: fintech/fraud-service
+        run: mvn clean verify -B
+
+  # ── P4: API Gateway ──────────────────────────────────────────────────
+  api-gateway:
+    name: P4 — API Gateway
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Build and test API Gateway
+        working-directory: fintech/api-gateway
+        run: mvn clean verify -B
+        env:
+          SPRING_REDIS_HOST: localhost
+          SPRING_REDIS_PORT: 6379
+
+  # ── Generic Projects ─────────────────────────────────────────────────
+  system-design:
+    name: P6-P13 — System Design Projects
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        project:
+          - cache-layer
+          - realtime-notifications
+          - rate-limiter
+          - url-shortener
+          - search-service
+          - kafka-streams-pipeline
+          - leaderboard-service
+          - distributed-job-scheduler
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Check if project exists
+        id: check
+        run: |
+          if [ -f "system-design/${{ matrix.project }}/pom.xml" ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
+      - name: Build and test ${{ matrix.project }}
+        if: steps.check.outputs.exists == 'true'
+        working-directory: system-design/${{ matrix.project }}
+        run: mvn clean verify -B
